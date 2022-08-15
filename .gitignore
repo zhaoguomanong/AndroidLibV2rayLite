@@ -8,3 +8,4 @@ demo/
 assets/
 libv2ray*.[a|j]ar
 *.tgz
+.idea

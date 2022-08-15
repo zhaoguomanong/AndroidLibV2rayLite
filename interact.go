@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/2dust/AndroidLibV2rayLite/VPN"
+	"github.com/zhaoguomanong/AndroidLibV2rayLite/VPN"
 	mobasset "golang.org/x/mobile/asset"
 
 	v2core "github.com/v2fly/v2ray-core/v4"

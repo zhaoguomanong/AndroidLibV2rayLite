@@ -10,7 +10,10 @@ __file="${__dir}/$(basename "${BASH_SOURCE[0]}")"
 __base="$(basename ${__file} .sh)"
 
 
-DATADIR=${__dir}/data
+DATADIR=${__dir}/assets
+
+[[ ! -d "${DATADIR}" ]] && mkdir -p "${DATADIR}"
+
 
 compile_dat () {
     local TMPDIR=$(mktemp -d)
@@ -61,13 +64,12 @@ compile_dat () {
 
 
 download_dat () {
-    wget -qO - https://api.github.com/repos/v2ray/geoip/releases/latest \
-    | grep browser_download_url | cut -d '"' -f 4 \
-    | wget -i - -O $DATADIR/geoip.dat
+    curl --retry 10 --retry-max-time 60 -L -H 'Cache-Control: no-cache' -o "${DATADIR}/geoip.dat" \
+        https://github.com/v2fly/geoip/releases/latest/download/geoip.dat -#
 
-    wget -qO - https://api.github.com/repos/v2ray/domain-list-community/releases/latest \
-    | grep browser_download_url | cut -d '"' -f 4 \
-    | wget -i - -O $DATADIR/geosite.dat
+    curl --retry 10 --retry-max-time 60 -L -H 'Cache-Control: no-cache' -o "${DATADIR}/geosite.dat" \
+        https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat -#
+
 }
 
 ACTION="${1:-}"

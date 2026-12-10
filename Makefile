@@ -13,7 +13,7 @@ fetchDep:
 
 BuildMobile:
 	gomobile init
-	gomobile bind -v -ldflags='-s -w' github.com/zhaoguomanong/AndroidLibV2rayLite
+	gomobile bind -v -androidapi 16 -ldflags='-s -w -extldflags=-Wl,-z,max-page-size=16384' github.com/zhaoguomanong/AndroidLibV2rayLite
 
 all: asset setVersion fetchDep BuildMobile
 	@echo DONE

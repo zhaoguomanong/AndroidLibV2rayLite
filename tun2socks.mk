@@ -39,7 +39,7 @@ include $(CLEAR_VARS)
 
 LOCAL_CFLAGS := -std=gnu99
 LOCAL_CFLAGS += -DBADVPN_THREADWORK_USE_PTHREAD -DBADVPN_LINUX -DBADVPN_BREACTOR_BADVPN -D_GNU_SOURCE
-LOCAL_CFLAGS += -DBADVPN_USE_SIGNALFD -DBADVPN_USE_EPOLL
+LOCAL_CFLAGS += -DBADVPN_USE_SELFPIPE -DBADVPN_USE_EPOLL
 LOCAL_CFLAGS += -DBADVPN_LITTLE_ENDIAN -DBADVPN_THREAD_SAFE
 LOCAL_CFLAGS += -DNDEBUG -DANDROID
 LOCAL_CFLAGS += -I
@@ -116,11 +116,14 @@ TUN2SOCKS_SOURCES := \
 		system/BDatagram_unix.c \
         flowextra/PacketPassInactivityMonitor.c \
         tun2socks/SocksUdpGwClient.c \
+        socks_udp_client/SocksUdpClient.c \
         udpgw_client/UdpGwClient.c
 
 LOCAL_MODULE := tun2socks
 
 LOCAL_LDLIBS := -ldl -llog
+
+LOCAL_LDFLAGS := -Wl,-z,max-page-size=16384
 
 LOCAL_SRC_FILES := $(addprefix badvpn/, $(TUN2SOCKS_SOURCES))
 

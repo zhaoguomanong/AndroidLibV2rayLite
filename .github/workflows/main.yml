@@ -9,6 +9,8 @@ name: Build libv2ray and tun2socks
 #   该 NDK 仍支持 minSdk 16（r26+ 最低只支持 API 21），Makefile 无需改动，
 #   -androidapi 保持 16。
 # - tun2socks 使用仓库自带的 compile-tun2socks.sh + NDK 编译，产物为 libtun2socks.so.tgz。
+# - Release：release_tag 为空时用 V2RAY_VERSION 作为 tag，已存在则跳过；
+#   手动填写 release_tag 时强制覆盖同名资产。
 on:
   workflow_dispatch:
     inputs:
@@ -18,7 +20,7 @@ on:
         default: 'v5.57.2'
         type: string
       release_tag:
-        description: 'Create/update a GitHub release with this tag (manual runs only, e.g. v5.57.2-build1)'
+        description: 'Optional release tag. Empty: use V2RAY_VERSION, skip if the release exists. Set: overwrite existing assets.'
         required: false
         type: string
   push:
@@ -40,6 +42,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.release.outputs.release_tag }}
+      release_uploaded: ${{ steps.release.outputs.uploaded }}
     env:
       # 手动触发时使用输入值，push/pull_request 时使用默认值。
       # Go 版本由后面的 Resolve Go version 步骤写入 GITHUB_ENV。
@@ -158,22 +163,55 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to GitHub release
-        # 只在手动触发并填写 release_tag 时发布。
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+        id: release
+        # 非 PR 触发都会尝试；是否真正上传由下面的逻辑决定。
+        if: github.event_name != 'pull_request'
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          USER_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          tag="$RELEASE_TAG"
-          if [[ ! "$tag" =~ ^[[:alnum:]._+/-]+$ ]]; then
-            echo "::error::invalid release_tag: $tag"
+          if [[ -n "$USER_TAG" ]]; then
+            tag="$USER_TAG"
+          else
+            tag="$V2RAY_VERSION"
+          fi
+
+          if [[ -z "$tag" || "$tag" == -* || ! "$tag" =~ ^[[:alnum:]._+/-]+$ ]]; then
+            echo "::error::invalid release tag: $tag"
             exit 1
           fi
-          gh release view "$tag" >/dev/null 2>&1 ||
-            gh release create "$tag" --target "$GITHUB_SHA" --generate-notes
-          gh release upload "$tag" \
-            libv2ray.aar libv2ray-sources.jar go.mod go.sum --clobber
+
+          existed=false
+          if gh release view "$tag" >/dev/null 2>&1; then
+            existed=true
+          elif ! gh release create "$tag" --target "$GITHUB_SHA" --generate-notes; then
+            # 并发场景：另一个 run 可能刚创建了同一个 Release。
+            if gh release view "$tag" >/dev/null 2>&1; then
+              existed=true
+            else
+              echo "::error::failed to create release $tag"
+              exit 1
+            fi
+          fi
+
+          uploaded=false
+          if [[ -n "$USER_TAG" ]]; then
+            # 用户指定 release_tag：已存在则强制覆盖同名资产。
+            gh release upload "$tag" \
+              libv2ray.aar libv2ray-sources.jar go.mod go.sum --clobber
+            uploaded=true
+          elif [[ "$existed" == "true" ]]; then
+            # 未指定 release_tag 且 Release 已存在：跳过，不修改。
+            echo "release $tag already exists, skip"
+          else
+            gh release upload "$tag" \
+              libv2ray.aar libv2ray-sources.jar go.mod go.sum
+            uploaded=true
+          fi
+
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "uploaded=$uploaded" >> "$GITHUB_OUTPUT"
 
   tun2socks:
     runs-on: ubuntu-latest
@@ -232,11 +270,16 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to GitHub release
-        # 只在手动触发并填写 release_tag 时执行；build job 会先创建 Release。
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+        # build job 决定是否发布：用户指定 release_tag 时强制覆盖，否则只补新 Release。
+        if: github.event_name != 'pull_request' && needs.build.outputs.release_uploaded == 'true'
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          USER_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          gh release upload "$RELEASE_TAG" libtun2socks.so.tgz --clobber
+          if [[ -n "$USER_TAG" ]]; then
+            gh release upload "$RELEASE_TAG" libtun2socks.so.tgz --clobber
+          else
+            gh release upload "$RELEASE_TAG" libtun2socks.so.tgz
+          fi

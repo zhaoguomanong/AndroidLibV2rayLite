@@ -12,13 +12,13 @@
 
 触发方式：
 
-- 手动 **Run workflow**：可指定 v2ray-core 版本；只有填写 `release_tag` 时才创建/更新 Release
-- push 到 `master`：只编译并上传 artifact
-- push `v*` tag：只编译并上传 artifact
+- 手动 **Run workflow**：可指定 v2ray-core 版本；`release_tag` 可选
+- push `master` / push `v*` tag / 手动未填 `release_tag`：尝试以 `V2RAY_VERSION` 为 tag 发布；该 Release 已存在则跳过
+- 手动填写 `release_tag`：以该 tag 发布；已存在则覆盖同名资产
 - Pull Request：只编译并上传 artifact
 
-> Release 发布只允许在手动触发且填写 `release_tag` 时进行；
-> 自动触发（push / tag / PR）只会上传 Actions artifact。
+> 未填写 `release_tag` 时使用 `V2RAY_VERSION` 作为 Release tag，即使由 `v*` git tag 触发也是如此。
+> 自动模式只创建缺失的 Release，不修改已存在的；只有手动填写 `release_tag` 才会强制覆盖资产。
 
 Go 版本不写死，而是根据所选的 v2ray-core tag 自动解析：
 

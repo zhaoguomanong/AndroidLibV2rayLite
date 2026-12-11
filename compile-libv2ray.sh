@@ -6,7 +6,7 @@ LOG=build.log
 start_ts=$(date +%s)
 echo "===== 开始编译: $(date '+%F %T') =====" | tee "$LOG"
 
-make -j4 2>&1 | tee -a "$LOG"
+make 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 
 end_ts=$(date +%s)

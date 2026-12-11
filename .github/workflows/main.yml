@@ -1,0 +1,242 @@
+name: Build libv2ray and tun2socks
+
+# 说明:
+# - 本 workflow 保留 2022 年老版本项目结构（interact.go / VPN 等），只把编译环境搬到 GitHub Runner。
+# - Go 版本不写死：从所选 v2ray-core tag 的 go.mod 自动解析（toolchain 优先，
+#   否则 go 指令），再与 golang.org/x/mobile@latest 要求的最低 Go 取较大值。
+# - SDK 组件：cmdline-tools 8512546、platforms;android-33、build-tools;33.0.0；
+#   NDK 通过 ndk-bundle 安装到 $ANDROID_HOME/ndk-bundle（当前稳定版 r22b / 22.1.7171670）。
+#   该 NDK 仍支持 minSdk 16（r26+ 最低只支持 API 21），Makefile 无需改动，
+#   -androidapi 保持 16。
+# - tun2socks 使用仓库自带的 compile-tun2socks.sh + NDK 编译，产物为 libtun2socks.so.tgz。
+on:
+  workflow_dispatch:
+    inputs:
+      v2ray_version:
+        description: 'v2ray-core version (e.g. v5.57.2)'
+        required: false
+        default: 'v5.57.2'
+        type: string
+      release_tag:
+        description: 'Create/update a GitHub release with this tag (manual runs only, e.g. v5.57.2-build1)'
+        required: false
+        type: string
+  push:
+    branches:
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # 手动触发时使用输入值，push/pull_request 时使用默认值。
+      # Go 版本由后面的 Resolve Go version 步骤写入 GITHUB_ENV。
+      V2RAY_VERSION: ${{ inputs.v2ray_version || 'v5.57.2' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Use clean Android SDK root
+        # Runner 预装了 android-35/36 等平台，而 gomobile 会选已安装平台中最高的
+        # android.jar；用干净的 SDK 根目录，保证只有 android-33。
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-sdk"
+          echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Resolve Go version from v2ray-core
+        id: gover
+        run: |
+          set -euo pipefail
+
+          tag="$V2RAY_VERSION"
+          [[ "$tag" == v* ]] || tag="v$tag"
+
+          # 1) v2ray-core 自己声明的 Go：toolchain 优先，其次 go 指令。
+          if ! mod=$(curl -fsSL --retry 3 --max-time 30 \
+              "https://raw.githubusercontent.com/v2fly/v2ray-core/${tag}/go.mod"); then
+            echo "::error::failed to fetch ${tag}/go.mod"
+            exit 1
+          fi
+          v2ray_go=$(printf '%s\n' "$mod" \
+            | awk '$1=="toolchain" && $2 ~ /^go[0-9]/ {sub(/^go/,"",$2); print $2; exit}')
+          if [[ -z "$v2ray_go" ]]; then
+            v2ray_go=$(printf '%s\n' "$mod" | awk '$1=="go"{print $2;exit}')
+          fi
+          if [[ -z "$v2ray_go" ]]; then
+            echo "::error::cannot parse Go version from ${tag}/go.mod"
+            exit 1
+          fi
+
+          # 2) fetchDep 会安装 golang.org/x/mobile@latest，取它要求的最低 Go。
+          #    解析失败时退回当前已知的最低版本。
+          mobile_min_go="1.26.0"
+          latest=$(curl -fsSL --retry 3 --max-time 30 \
+            "https://proxy.golang.org/golang.org/x/mobile/@latest" || true)
+          mobile_ver=$(printf '%s' "$latest" \
+            | sed -n 's/.*"Version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+          if [[ -n "$mobile_ver" ]]; then
+            mobile_mod=$(curl -fsSL --retry 3 --max-time 30 \
+              "https://proxy.golang.org/golang.org/x/mobile/@v/${mobile_ver}.mod" || true)
+            parsed=$(printf '%s\n' "$mobile_mod" | awk '$1=="go"{print $2;exit}')
+            [[ -n "$parsed" ]] && mobile_min_go="$parsed"
+          fi
+
+          # 3) 取两者较大值：v2ray 声明的版本与 x/mobile 的最低要求都要满足。
+          effective_go=$(printf '%s\n%s\n' "$v2ray_go" "$mobile_min_go" \
+            | sort -V | tail -1)
+
+          echo "v2ray-core ${tag} declares Go ${v2ray_go}"
+          echo "golang.org/x/mobile@latest requires Go >= ${mobile_min_go}"
+          echo "effective Go version: ${effective_go}"
+          echo "go_version=${effective_go}" >> "$GITHUB_OUTPUT"
+          echo "GO_VERSION=${effective_go}" >> "$GITHUB_ENV"
+
+      - name: Setup Golang
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ steps.gover.outputs.go_version }}
+          # go.sum 由 set_v2ray_core_version.sh 在编译时生成，setup-go 无法据此缓存。
+          cache: false
+
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ env.V2RAY_VERSION }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ env.V2RAY_VERSION }}-
+            ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3.2.0
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '8512546'
+          packages: 'platforms;android-33 build-tools;33.0.0 platform-tools'
+
+      - name: Install Android NDK
+        run: |
+          # 安装不带版本号的 ndk-bundle 到 $ANDROID_HOME/ndk-bundle，
+          # NDK_HOME 指向该目录；sdkmanager 来自 setup-android 安装的
+          # cmdline-tools 8512546，并且已在 PATH 中。
+          yes | sdkmanager --install 'ndk-bundle'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
+
+      - name: Build libv2ray
+        run: |
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          make all
+
+      - name: Verify build outputs
+        run: ls -lh libv2ray.aar libv2ray-sources.jar go.mod go.sum
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: libv2ray-${{ env.V2RAY_VERSION }}-${{ github.sha }}
+          path: |
+            libv2ray.aar
+            libv2ray-sources.jar
+            go.mod
+            go.sum
+          if-no-files-found: error
+
+      - name: Upload to GitHub release
+        # 只在手动触发并填写 release_tag 时发布。
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ ! "$tag" =~ ^[[:alnum:]._+/-]+$ ]]; then
+            echo "::error::invalid release_tag: $tag"
+            exit 1
+          fi
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --target "$GITHUB_SHA" --generate-notes
+          gh release upload "$tag" \
+            libv2ray.aar libv2ray-sources.jar go.mod go.sum --clobber
+
+  tun2socks:
+    runs-on: ubuntu-latest
+    # 排在 libv2ray 之后：发 Release 时不会出现两个 job 同时创建同一个 Release 的竞态。
+    needs: build
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Use clean Android SDK root
+        # 同 build job：避免 Runner 预装的高版本平台干扰。
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-sdk"
+          echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3.2.0
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '8512546'
+          packages: 'platforms;android-33 build-tools;33.0.0 platform-tools'
+
+      - name: Install Android NDK
+        run: |
+          # 安装不带版本号的 ndk-bundle 到 $ANDROID_HOME/ndk-bundle，
+          # NDK_HOME 指向该目录；sdkmanager 来自 setup-android 安装的
+          # cmdline-tools 8512546，并且已在 PATH 中。
+          yes | sdkmanager --install 'ndk-bundle'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
+
+      - name: Build tun2socks
+        # 脚本内部完成 badvpn / libancillary 的拉取和 5 个 ABI 的 ndk-build。
+        run: bash compile-tun2socks.sh
+
+      - name: Verify build outputs
+        run: |
+          tar tzf libtun2socks.so.tgz
+          rm -rf /tmp/tun2socks-check && mkdir -p /tmp/tun2socks-check
+          tar xzf libtun2socks.so.tgz -C /tmp/tun2socks-check
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for so in /tmp/tun2socks-check/libs/*/libtun2socks.so; do
+            if ! "$READELF" -l "$so" | grep -qE 'LOAD.*0x4000[[:space:]]*$'; then
+              echo "16 KB page alignment check failed: $so"
+              exit 1
+            fi
+          done
+          echo "all libtun2socks.so are 16 KB aligned"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tun2socks-${{ github.sha }}
+          path: libtun2socks.so.tgz
+          if-no-files-found: error
+
+      - name: Upload to GitHub release
+        # 只在手动触发并填写 release_tag 时执行；build job 会先创建 Release。
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != ''
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          gh release upload "$RELEASE_TAG" libtun2socks.so.tgz --clobber

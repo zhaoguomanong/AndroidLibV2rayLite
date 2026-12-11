@@ -1,44 +1,39 @@
 #!/usr/bin/env bash
 
-source _V2RAY_VERSION_
+set -euo pipefail
 
+if [[ -z "${V2RAY_VERSION:-}" || -z "${GO_VERSION:-}" ]]; then
+    echo "ERROR: V2RAY_VERSION and GO_VERSION environment variables must be set" >&2
+    exit 1
+fi
 
-GO_MOD_TEMPLATE=$(cat << EOF
+if [[ "${V2RAY_VERSION}" != v* ]]; then
+    echo "ERROR: V2RAY_VERSION must start with 'v' (e.g. v5.57.2)" >&2
+    exit 1
+fi
+
+if [[ "${GO_VERSION}" == v* ]]; then
+    echo "ERROR: GO_VERSION must not start with 'v' (e.g. 1.27.4)" >&2
+    exit 1
+fi
+
+V2_MAIN_VERSION="${V2RAY_VERSION%%.*}"
+
+echo "v2ray core version --->    ${V2RAY_VERSION}"
+echo "v2ray main version --->    ${V2_MAIN_VERSION}"
+echo "go version         --->    ${GO_VERSION}"
+
+cat > go.mod <<EOF
 module github.com/zhaoguomanong/AndroidLibV2rayLite
 
-go "\$go_version"
+go ${GO_VERSION}
 
 require (
-	github.com/v2fly/v2ray-core/"\$main_version" "\$v2ray_core_version"
+	github.com/v2fly/v2ray-core/${V2_MAIN_VERSION} ${V2RAY_VERSION}
 )
 
 EOF
-)
 
-
-GO_VER="${go_version}"
-if [[ -n "${GO_VERSION}" ]]; then
-    GO_VER_1ST=$(echo "${GO_VERSION}" | cut -d '.' -f1)
-    GO_VER_2ND=$(echo "${GO_VERSION}" | cut -d '.' -f2)
-    GO_VER="${GO_VER_1ST}.${GO_VER_2ND}"
-fi
-V2_VER="${v2ray_version}"
-if [[ -n "${V2RAY_VERSION}" ]]; then
-    V2_VER="${V2RAY_VERSION}"
-fi
-V2_MAIN_VERSION=$(echo "${V2_VER}" | cut -d '.' -f1)
-
-
-echo "v2ray core version --->    ${V2_VER}"
-echo "v2ray main version --->    ${V2_MAIN_VERSION}"
-echo "go version         --->    ${GO_VER}"
-
-
-GO_MOD=$(echo "${GO_MOD_TEMPLATE}" \
-    | sed "s+\"\$go_version\"+${GO_VER}+g" \
-    | sed "s+\"\$v2ray_core_version\"+${V2_VER}+g" \
-    | sed "s+\"\$main_version\"+${V2_MAIN_VERSION}+g")
-echo "${GO_MOD}" > go.mod
 if [[ -f "go.sum" ]]; then
     rm -f go.sum
 fi

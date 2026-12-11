@@ -11,7 +11,7 @@ name: Build libv2ray and tun2socks
 #   该 NDK 仍支持 minSdk 16（r26+ 最低只支持 API 21），Makefile 无需改动，
 #   -androidapi 保持 16。
 # - tun2socks 使用仓库自带的 compile-tun2socks.sh + NDK 编译，产物为 libtun2socks.so.tgz。
-# - Release：release_tag 为空时用 V2RAY_VERSION 作为 tag，已存在则跳过；
+# - Release：release_tag 为空时用所选 v2ray-core 版本作为 tag，已存在则跳过；
 #   手动填写 release_tag 时强制覆盖同名资产。
 # - 定时任务：每天 00:00 / 12:00 UTC 各运行一次，自动检查 v2fly 最新版本。
 on:
@@ -22,7 +22,7 @@ on:
         required: false
         type: string
       release_tag:
-        description: 'Optional release tag. Empty: use V2RAY_VERSION, skip if the release exists. Set: overwrite existing assets.'
+        description: 'Optional. Empty: use the selected v2ray-core version as the release tag; skip if that release already exists. Set: force-overwrite that release.'
         required: false
         type: string
   push:

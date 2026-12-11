@@ -2,6 +2,8 @@ name: Build libv2ray and tun2socks
 
 # 说明:
 # - 本 workflow 保留 2022 年老版本项目结构（interact.go / VPN 等），只把编译环境搬到 GitHub Runner。
+# - v2ray-core 版本：手动输入为空时，取 v2fly 最新 release 与最新 pre-release
+#   中版本号较高者。
 # - Go 版本不写死：从所选 v2ray-core tag 的 go.mod 自动解析（toolchain 优先，
 #   否则 go 指令），再与 golang.org/x/mobile@latest 要求的最低 Go 取较大值。
 # - SDK 组件：cmdline-tools 8512546、platforms;android-33、build-tools;33.0.0；
@@ -15,9 +17,8 @@ on:
   workflow_dispatch:
     inputs:
       v2ray_version:
-        description: 'v2ray-core version (e.g. v5.57.2)'
+        description: 'v2ray-core version (e.g. v5.57.2). Empty: use the newest of the latest release and latest pre-release.'
         required: false
-        default: 'v5.57.2'
         type: string
       release_tag:
         description: 'Optional release tag. Empty: use V2RAY_VERSION, skip if the release exists. Set: overwrite existing assets.'
@@ -45,10 +46,6 @@ jobs:
     outputs:
       release_tag: ${{ steps.release.outputs.release_tag }}
       release_uploaded: ${{ steps.release.outputs.uploaded }}
-    env:
-      # 手动触发时使用输入值，push/pull_request 时使用默认值。
-      # Go 版本由后面的 Resolve Go version 步骤写入 GITHUB_ENV。
-      V2RAY_VERSION: ${{ inputs.v2ray_version || 'v5.57.2' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -60,6 +57,44 @@ jobs:
           mkdir -p "$RUNNER_TEMP/android-sdk"
           echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
+
+      - name: Resolve v2ray-core version
+        id: v2ray
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.v2ray_version }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$INPUT_VERSION" ]]; then
+            version="$INPUT_VERSION"
+            echo "using input v2ray-core version: $version"
+          else
+            stable=$(gh api repos/v2fly/v2ray-core/releases/latest \
+              --jq '.tag_name' 2>/dev/null || true)
+            pre=$(gh api "repos/v2fly/v2ray-core/releases?per_page=100" \
+              --jq '[.[] | select(.draft == false and .prerelease == true)][0].tag_name // empty' \
+              2>/dev/null || true)
+
+            candidates=()
+            if [[ -n "$stable" ]]; then
+              candidates+=("$stable")
+            fi
+            if [[ -n "$pre" ]]; then
+              candidates+=("$pre")
+            fi
+            if [[ ${#candidates[@]} -eq 0 ]]; then
+              echo "::error::no v2ray-core release found"
+              exit 1
+            fi
+            version=$(printf '%s\n' "${candidates[@]}" | sort -V | tail -1)
+            echo "latest release: ${stable:-<none>}"
+            echo "latest pre-release: ${pre:-<none>}"
+            echo "using v2ray-core version: $version"
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "V2RAY_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Resolve Go version from v2ray-core
         id: gover
@@ -122,9 +157,9 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ env.V2RAY_VERSION }}
+          key: ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ steps.v2ray.outputs.version }}
           restore-keys: |
-            ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ env.V2RAY_VERSION }}-
+            ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ steps.v2ray.outputs.version }}-
             ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-
 
       - name: Setup Android SDK
@@ -154,7 +189,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: libv2ray-${{ env.V2RAY_VERSION }}-${{ github.sha }}
+          name: libv2ray-${{ steps.v2ray.outputs.version }}-${{ github.sha }}
           path: |
             libv2ray.aar
             libv2ray-sources.jar

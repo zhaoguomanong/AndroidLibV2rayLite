@@ -16,7 +16,10 @@
 - push `master` / push `v*` tag / 手动未填 `release_tag`：尝试以 `V2RAY_VERSION` 为 tag 发布；该 Release 已存在则跳过
 - 手动填写 `release_tag`：以该 tag 发布；已存在则覆盖同名资产
 - Pull Request：只编译并上传 artifact
+- 定时任务：每天 00:00 / 12:00 UTC（北京时间 08:00 / 20:00）自动运行，`v2ray_version` 为空时自动选择上游最新版本
 
+> 定时任务使用默认分支上的 workflow；GitHub 的 cron 按 UTC 执行。
+>
 > 未填写 `release_tag` 时使用 `V2RAY_VERSION` 作为 Release tag，即使由 `v*` git tag 触发也是如此。
 > 自动模式只创建缺失的 Release，不修改已存在的；只有手动填写 `release_tag` 才会强制覆盖资产。
 

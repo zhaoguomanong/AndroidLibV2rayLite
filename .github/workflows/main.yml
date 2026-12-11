@@ -176,6 +176,8 @@ jobs:
           else
             tag="$V2RAY_VERSION"
           fi
+          echo "release_tag input: '${USER_TAG:-<empty>}'"
+          echo "using release tag: $tag"
 
           if [[ -z "$tag" || "$tag" == -* || ! "$tag" =~ ^[[:alnum:]._+/-]+$ ]]; then
             echo "::error::invalid release tag: $tag"
@@ -185,30 +187,38 @@ jobs:
           existed=false
           if gh release view "$tag" >/dev/null 2>&1; then
             existed=true
-          elif ! gh release create "$tag" --target "$GITHUB_SHA" --generate-notes; then
-            # 并发场景：另一个 run 可能刚创建了同一个 Release。
-            if gh release view "$tag" >/dev/null 2>&1; then
-              existed=true
+            echo "release $tag already exists"
+          else
+            echo "release $tag does not exist, creating..."
+            if ! gh release create "$tag" --target "$GITHUB_SHA" --generate-notes; then
+              # 并发场景：另一个 run 可能刚创建了同一个 Release。
+              if gh release view "$tag" >/dev/null 2>&1; then
+                existed=true
+                echo "release $tag was created concurrently"
+              else
+                echo "::error::failed to create release $tag"
+                exit 1
+              fi
             else
-              echo "::error::failed to create release $tag"
-              exit 1
+              echo "release $tag created"
             fi
           fi
 
           uploaded=false
           if [[ -n "$USER_TAG" ]]; then
-            # 用户指定 release_tag：已存在则强制覆盖同名资产。
+            echo "uploading assets to $tag (overwrite)..."
             gh release upload "$tag" \
               libv2ray.aar libv2ray-sources.jar go.mod go.sum --clobber
             uploaded=true
           elif [[ "$existed" == "true" ]]; then
-            # 未指定 release_tag 且 Release 已存在：跳过，不修改。
-            echo "release $tag already exists, skip"
+            echo "skip upload: release $tag already exists"
           else
+            echo "uploading assets to $tag..."
             gh release upload "$tag" \
               libv2ray.aar libv2ray-sources.jar go.mod go.sum
             uploaded=true
           fi
+          echo "uploaded=$uploaded"
 
           echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
           echo "uploaded=$uploaded" >> "$GITHUB_OUTPUT"
@@ -270,16 +280,24 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to GitHub release
-        # build job 决定是否发布：用户指定 release_tag 时强制覆盖，否则只补新 Release。
-        if: github.event_name != 'pull_request' && needs.build.outputs.release_uploaded == 'true'
+        # PR 以外都运行，这样即使跳过也能看到原因。
+        if: github.event_name != 'pull_request'
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           USER_TAG: ${{ github.event.inputs.release_tag }}
+          RELEASE_UPLOADED: ${{ needs.build.outputs.release_uploaded }}
         run: |
+          echo "build job release_uploaded: '${RELEASE_UPLOADED:-<empty>}'"
+          if [[ "$RELEASE_UPLOADED" != "true" ]]; then
+            echo "skip: build job did not create or update a release"
+            exit 0
+          fi
+          echo "uploading libtun2socks.so.tgz to release $RELEASE_TAG"
           if [[ -n "$USER_TAG" ]]; then
             gh release upload "$RELEASE_TAG" libtun2socks.so.tgz --clobber
           else
             gh release upload "$RELEASE_TAG" libtun2socks.so.tgz
           fi
+          echo "upload done"

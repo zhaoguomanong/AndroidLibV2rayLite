@@ -1,1 +1,42 @@
 # AndroidLibV2rayLite
+
+## GitHub Actions 自动编译
+
+`.github/workflows/main.yml`（**Build libv2ray and tun2socks**）会同时编译并上传：
+
+| 产物 | 内容 |
+| --- | --- |
+| `libv2ray.aar`、`libv2ray-sources.jar` | `gomobile bind -androidapi 16` 生成，`minSdkVersion=16` |
+| `go.mod`、`go.sum` | 本次编译实际使用的模块依赖与校验和 |
+| `libtun2socks.so.tgz` | arm64-v8a / armeabi-v7a / x86 / x86_64 的 `libtun2socks.so`，均按 16 KB page size 对齐 |
+
+触发方式：
+
+- 手动 **Run workflow**：可指定 v2ray-core 版本；只有填写 `release_tag` 时才创建/更新 Release
+- push 到 `master`：只编译并上传 artifact
+- push `v*` tag：只编译并上传 artifact
+- Pull Request：只编译并上传 artifact
+
+> Release 发布只允许在手动触发且填写 `release_tag` 时进行；
+> 自动触发（push / tag / PR）只会上传 Actions artifact。
+
+Go 版本不写死，而是根据所选的 v2ray-core tag 自动解析：
+
+1. 读取该 tag 的 `go.mod`：优先用 `toolchain` 指令，没有则用 `go` 指令。
+2. 读取 `golang.org/x/mobile@latest` 的 `go.mod` 最低 Go 要求。
+3. 取两者的较大值作为实际构建 Go 版本（保证 v2ray-core 和 gomobile 都能编译）。
+
+例如 v2ray-core `v5.57.2` 的 `go.mod` 是 `go 1.26.11` + `toolchain go1.27.4`，
+最终使用 Go `1.27.4`。
+
+> 以上适用于本仓库 `master` 分支（v2ray-core v5.x）。v4.x 请切换到本仓库的 `v4.x` 分支。
+
+SDK 组件：cmdline-tools `8512546`、`platforms;android-33`、`build-tools;33.0.0`；
+NDK 通过 `ndk-bundle` 安装到 `$ANDROID_HOME/ndk-bundle`（当前稳定版 r22b /
+`22.1.7171670`）。
+
+为保证 minSdk 16 不变，CI 使用仍支持 API 16 的 NDK 22（NDK r26+ 最低只支持 API 21），
+因此 `Makefile`、`compile-tun2socks.sh`、`tun2socks.mk` 都不需要修改。
+
+> 本地编译方式完全不变：`GO_VERSION=... V2RAY_VERSION=... make all` 编译 libv2ray；
+> `NDK_HOME=... ./compile-tun2socks.sh` 编译 tun2socks。

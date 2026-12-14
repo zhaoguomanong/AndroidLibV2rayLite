@@ -16,7 +16,7 @@ name: Build-libv2ray-tun2socks-apk
 #   并上传到本仓库的同一个 Release。
 # - Release：release_tag 为空时用所选 v2ray-core 版本作为 tag，已存在则跳过；
 #   手动填写 release_tag 时强制覆盖同名资产。
-# - 定时任务：每天 00:00 / 12:00 UTC 各运行一次，自动检查 v2fly 最新版本。
+# - 定时任务：每 8 小时运行一次（36 分，错开整点），自动检查 v2fly 最新版本。
 on:
   workflow_dispatch:
     inputs:
@@ -37,8 +37,9 @@ on:
     branches:
       - master
   schedule:
-    # 每天 00:00 / 12:00 UTC（北京时间 08:00 / 20:00）
-    - cron: '0 0,12 * * *'
+    # 每 8 小时一次，错开整点：00:36 / 08:36 / 16:36 UTC
+    # 北京时间：08:36 / 16:36 / 00:36
+    - cron: '36 */8 * * *'
 
 permissions:
   contents: write

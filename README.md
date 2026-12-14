@@ -21,7 +21,7 @@ universal APK 同时作为 artifact 保存。
 - push `master` / push `v*` tag / 手动未填 `release_tag`：尝试以本次选择的 v2ray-core 版本为 tag 发布；该 Release 已存在则跳过
 - 手动填写 `release_tag`：以该 tag 发布；已存在则覆盖同名资产
 - Pull Request：编译并上传 artifact；Release 规则与其它触发一致
-- 定时任务：每天 00:00 / 12:00 UTC（北京时间 08:00 / 20:00）自动运行，`v2ray_version` 为空时自动选择上游最新版本
+- 定时任务：每 8 小时运行一次（00:36 / 08:36 / 16:36 UTC，北京时间 08:36 / 16:36 / 00:36），`v2ray_version` 为空时自动选择上游最新版本
 
 > 定时任务使用默认分支上的 workflow；GitHub 的 cron 按 UTC 执行。
 >

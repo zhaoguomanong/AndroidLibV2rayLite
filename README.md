@@ -2,13 +2,18 @@
 
 ## GitHub Actions 自动编译
 
-`.github/workflows/main.yml`（**Build libv2ray and tun2socks**）会同时编译并上传：
+`.github/workflows/main.yml`（**Build-libv2ray-tun2socks-apk**）会同时编译并上传：
 
 | 产物 | 内容 |
 | --- | --- |
 | `libv2ray.aar`、`libv2ray-sources.jar` | `gomobile bind -androidapi 16` 生成，`minSdkVersion=16` |
 | `go.mod`、`go.sum` | 本次编译实际使用的模块依赖与校验和 |
 | `libtun2socks.so.tgz` | arm64-v8a / armeabi-v7a / x86 / x86_64 的 `libtun2socks.so`，均按 16 KB page size 对齐 |
+| `*.apk` | release APK（4 个 ABI + universal） |
+
+最后会基于本次编译的库构建 release APK，versionName 会带上本次
+Release tag（例如 `1.7.19-core-v5.57.2`）。APK 会上传到同一个 Release，
+universal APK 同时作为 artifact 保存。
 
 触发方式：
 

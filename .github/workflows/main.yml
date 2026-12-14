@@ -1,4 +1,4 @@
-name: Build libv2ray and tun2socks
+name: Build-libv2ray-tun2socks-apk
 
 # 说明:
 # - 本 workflow 保留 2022 年老版本项目结构（interact.go / VPN 等），只把编译环境搬到 GitHub Runner。
@@ -11,6 +11,9 @@ name: Build libv2ray and tun2socks
 #   该 NDK 仍支持 minSdk 16（r26+ 最低只支持 API 21），Makefile 无需改动，
 #   -androidapi 保持 16。
 # - tun2socks 使用仓库自带的 compile-tun2socks.sh + NDK 编译，产物为 libtun2socks.so.tgz。
+# - 最后用本次编译的 libv2ray.aar / libtun2socks.so 替换 v2rayNG 1.7.19，
+#   构建 APK（gradle.properties 的 appVersionName 追加 -core-<release tag>）
+#   并上传到本仓库的同一个 Release。
 # - Release：release_tag 为空时用所选 v2ray-core 版本作为 tag，已存在则跳过；
 #   手动填写 release_tag 时强制覆盖同名资产。
 # - 定时任务：每天 00:00 / 12:00 UTC 各运行一次，自动检查 v2fly 最新版本。
@@ -45,9 +48,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  libv2ray:
     runs-on: ubuntu-latest
     outputs:
+      v2ray_version: ${{ steps.v2ray.outputs.version }}
       release_tag: ${{ steps.release.outputs.release_tag }}
       release_uploaded: ${{ steps.release.outputs.uploaded }}
     steps:
@@ -203,8 +207,7 @@ jobs:
 
       - name: Upload to GitHub release
         id: release
-        # 非 PR 触发都会尝试；是否真正上传由下面的逻辑决定。
-        if: github.event_name != 'pull_request'
+        # 是否真正上传由下面的逻辑决定。
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
@@ -265,13 +268,13 @@ jobs:
   tun2socks:
     runs-on: ubuntu-latest
     # 排在 libv2ray 之后：发 Release 时不会出现两个 job 同时创建同一个 Release 的竞态。
-    needs: build
+    needs: libv2ray
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
       - name: Use clean Android SDK root
-        # 同 build job：避免 Runner 预装的高版本平台干扰。
+        # 同 libv2ray job：避免 Runner 预装的高版本平台干扰。
         run: |
           mkdir -p "$RUNNER_TEMP/android-sdk"
           echo "ANDROID_SDK_ROOT=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
@@ -319,18 +322,17 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to GitHub release
-        # PR 以外都运行，这样即使跳过也能看到原因。
-        if: github.event_name != 'pull_request'
+        # 即使跳过也能看到原因。
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.libv2ray.outputs.release_tag }}
           USER_TAG: ${{ github.event.inputs.release_tag }}
-          RELEASE_UPLOADED: ${{ needs.build.outputs.release_uploaded }}
+          RELEASE_UPLOADED: ${{ needs.libv2ray.outputs.release_uploaded }}
         run: |
-          echo "build job release_uploaded: '${RELEASE_UPLOADED:-<empty>}'"
+          echo "libv2ray job release_uploaded: '${RELEASE_UPLOADED:-<empty>}'"
           if [[ "$RELEASE_UPLOADED" != "true" ]]; then
-            echo "skip: build job did not create or update a release"
+            echo "skip: libv2ray job did not create or update a release"
             exit 0
           fi
           echo "uploading libtun2socks.so.tgz to release $RELEASE_TAG"
@@ -338,5 +340,131 @@ jobs:
             gh release upload "$RELEASE_TAG" libtun2socks.so.tgz --clobber
           else
             gh release upload "$RELEASE_TAG" libtun2socks.so.tgz
+          fi
+          echo "upload done"
+
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [libv2ray, tun2socks]
+    steps:
+      - name: Download app source code
+        run: |
+          git clone --depth 1 --branch 1.7.19 \
+            https://github.com/zhaoguomanong/v2rayNG.git v2rayNG
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3.2.0
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: 'platforms;android-36 build-tools;37.0.0 platform-tools ndk;27.0.12077973'
+
+      - name: Download libv2ray artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: libv2ray-${{ needs.libv2ray.outputs.v2ray_version }}-${{ github.sha }}
+          path: artifacts/libv2ray
+
+      - name: Download tun2socks artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tun2socks-${{ github.sha }}
+          path: artifacts/tun2socks
+
+      - name: Replace libraries in app
+        run: |
+          set -euo pipefail
+          cp artifacts/libv2ray/libv2ray.aar v2rayNG/V2rayNG/app/libs/libv2ray.aar
+          rm -rf /tmp/tun2socks
+          mkdir -p /tmp/tun2socks
+          tar xzf artifacts/tun2socks/libtun2socks.so.tgz -C /tmp/tun2socks
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            install -m 644 "/tmp/tun2socks/libs/$abi/libtun2socks.so" \
+              "v2rayNG/V2rayNG/app/libs/$abi/libtun2socks.so"
+          done
+          ls -lh v2rayNG/V2rayNG/app/libs/libv2ray.aar
+          ls -lh v2rayNG/V2rayNG/app/libs/*/libtun2socks.so
+
+      - name: Append release tag to appVersionName
+        env:
+          RELEASE_TAG: ${{ needs.libv2ray.outputs.release_tag }}
+          V2RAY_VERSION: ${{ needs.libv2ray.outputs.v2ray_version }}
+        run: |
+          set -euo pipefail
+          suffix="${RELEASE_TAG:-$V2RAY_VERSION}"
+          suffix="${suffix//\//-}"
+          if [[ -z "$suffix" ]]; then
+            echo "::error::release tag is empty"
+            exit 1
+          fi
+          props=v2rayNG/V2rayNG/gradle.properties
+          base=$(sed -n 's/^appVersionName=//p' "$props" | head -1)
+          if [[ -z "$base" ]]; then
+            echo "::error::appVersionName not found in $props"
+            exit 1
+          fi
+          new="${base}-core-${suffix}"
+          python3 - "$props" "$new" <<'PY'
+          import re
+          import sys
+          path, new = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8").read()
+          text, count = re.subn(
+              r"(?m)^appVersionName=.*$",
+              lambda _: f"appVersionName={new}",
+              text,
+          )
+          if count != 1:
+              raise SystemExit("appVersionName not found")
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+          grep -n '^appVersionName=' "$props"
+
+      - name: Build APK
+        working-directory: v2rayNG/V2rayNG
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK
+        run: ls -lh v2rayNG/V2rayNG/app/build/outputs/apk/release/*.apk
+
+      - name: Upload universal APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v2rayng-universal-${{ needs.libv2ray.outputs.v2ray_version }}-${{ github.sha }}
+          path: v2rayNG/V2rayNG/app/build/outputs/apk/release/*_universal.apk
+          if-no-files-found: error
+
+      - name: Upload to GitHub release
+        # 即使跳过也能看到原因。
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.libv2ray.outputs.release_tag }}
+          USER_TAG: ${{ github.event.inputs.release_tag }}
+          RELEASE_UPLOADED: ${{ needs.libv2ray.outputs.release_uploaded }}
+        run: |
+          echo "libv2ray job release_uploaded: '${RELEASE_UPLOADED:-<empty>}'"
+          if [[ "$RELEASE_UPLOADED" != "true" ]]; then
+            echo "skip: libv2ray job did not create or update a release"
+            exit 0
+          fi
+          echo "uploading APKs to release $RELEASE_TAG"
+          # 显式指定当前仓库，避免 gh 在 app 子目录里找 release。
+          if [[ -n "$USER_TAG" ]]; then
+            gh release upload --repo "$GITHUB_REPOSITORY" \
+              "$RELEASE_TAG" v2rayNG/V2rayNG/app/build/outputs/apk/release/*.apk --clobber
+          else
+            gh release upload --repo "$GITHUB_REPOSITORY" \
+              "$RELEASE_TAG" v2rayNG/V2rayNG/app/build/outputs/apk/release/*.apk
           fi
           echo "upload done"

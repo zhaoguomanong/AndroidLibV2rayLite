@@ -42,12 +42,22 @@ Go 版本不写死，而是根据所选的 v2ray-core tag 自动解析：
 
 > 以上适用于本仓库 `master` 分支（v2ray-core v5.x）。v4.x 请切换到本仓库的 `v4.x` 分支。
 
-SDK 组件：cmdline-tools `8512546`、`platforms;android-33`、`build-tools;33.0.0`；
-NDK 通过 `ndk-bundle` 安装到 `$ANDROID_HOME/ndk-bundle`（当前稳定版 r22b /
-`22.1.7171670`）。
+SDK 组件（`libv2ray` / `tun2socks` 任务）：
+
+- cmdline-tools `8512546`、`platforms;android-33`、`build-tools;33.0.0`；
+- NDK 固定安装 `ndk;22.1.7171670`（r22b）到 `$ANDROID_HOME/ndk/22.1.7171670`，
+  不再依赖无版本号的 `ndk-bundle`。
+
+`apk` 任务只负责按 v2rayNG 1.7.19 自身要求准备基础环境并构建，其 Android
+构建配置由 v2rayNG 仓库维护。
 
 为保证 minSdk 16 不变，CI 使用仍支持 API 16 的 NDK 22（NDK r26+ 最低只支持 API 21），
 因此 `Makefile`、`compile-tun2socks.sh`、`tun2socks.mk` 都不需要修改。
+
+并发策略：`concurrency.group` 包含 `v2ray_version` 和 `release_tag`，
+`cancel-in-progress: false`。因此同时手动触发不同 v2ray 版本可以并行运行；
+相同的输入组合会排队等待而不是取消正在运行的任务。
+同时跑不同版本时建议 `release_tag` 留空，各自使用对应版本作为 Release tag。
 
 > 本地编译需显式设置 `GO_VERSION` 和 `V2RAY_VERSION`，例如
 > `GO_VERSION=1.27.4 V2RAY_VERSION=v5.57.2 make all`。两者缺失会直接失败；

@@ -7,7 +7,7 @@ name: Build-libv2ray-tun2socks-apk
 # - Go 版本不写死：从所选 v2ray-core tag 的 go.mod 自动解析（toolchain 优先，
 #   否则 go 指令），再与 golang.org/x/mobile@latest 要求的最低 Go 取较大值。
 # - SDK 组件：cmdline-tools 8512546、platforms;android-33、build-tools;33.0.0；
-#   NDK 通过 ndk-bundle 安装到 $ANDROID_HOME/ndk-bundle（当前稳定版 r22b / 22.1.7171670）。
+#   NDK 固定为 r22b（ndk;22.1.7171670，安装到 $ANDROID_HOME/ndk/22.1.7171670）。
 #   该 NDK 仍支持 minSdk 16（r26+ 最低只支持 API 21），Makefile 无需改动，
 #   -androidapi 保持 16。
 # - tun2socks 使用仓库自带的 compile-tun2socks.sh + NDK 编译，产物为 libtun2socks.so.tgz。
@@ -180,12 +180,11 @@ jobs:
 
       - name: Install Android NDK
         run: |
-          # 安装不带版本号的 ndk-bundle 到 $ANDROID_HOME/ndk-bundle，
-          # NDK_HOME 指向该目录；sdkmanager 来自 setup-android 安装的
-          # cmdline-tools 8512546，并且已在 PATH 中。
-          yes | sdkmanager --install 'ndk-bundle'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
+          # 固定使用 r22b（ndk;22.1.7171670），不依赖无版本号的 ndk-bundle；
+          # r26+ 最低只支持 API 21，无法满足 -androidapi 16 / minSdk 16。
+          yes | sdkmanager --install 'ndk;22.1.7171670'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/22.1.7171670" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/22.1.7171670" >> "$GITHUB_ENV"
 
       - name: Build libv2ray
         run: |
@@ -290,12 +289,11 @@ jobs:
 
       - name: Install Android NDK
         run: |
-          # 安装不带版本号的 ndk-bundle 到 $ANDROID_HOME/ndk-bundle，
-          # NDK_HOME 指向该目录；sdkmanager 来自 setup-android 安装的
-          # cmdline-tools 8512546，并且已在 PATH 中。
-          yes | sdkmanager --install 'ndk-bundle'
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$ANDROID_HOME/ndk-bundle" >> "$GITHUB_ENV"
+          # 固定使用 r22b（ndk;22.1.7171670），不依赖无版本号的 ndk-bundle；
+          # r26+ 最低只支持 API 21，无法满足 -androidapi 16 / minSdk 16。
+          yes | sdkmanager --install 'ndk;22.1.7171670'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/22.1.7171670" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/22.1.7171670" >> "$GITHUB_ENV"
 
       - name: Build tun2socks
         # 脚本内部完成 badvpn / libancillary 的拉取和 5 个 ABI 的 ndk-build。

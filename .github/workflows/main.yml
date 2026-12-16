@@ -45,8 +45,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.inputs.v2ray_version || 'auto' }}-${{ github.event.inputs.release_tag || 'auto' }}
+  cancel-in-progress: false
 
 jobs:
   libv2ray:

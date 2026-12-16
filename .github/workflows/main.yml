@@ -365,7 +365,8 @@ jobs:
         uses: android-actions/setup-android@v3.2.0
         with:
           log-accepted-android-sdk-licenses: false
-          packages: 'platforms;android-36 build-tools;37.0.0 platform-tools ndk;27.0.12077973'
+          cmdline-tools-version: '12266719'
+          packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools ndk;27.0.12077973'
 
       - name: Download libv2ray artifact
         uses: actions/download-artifact@v4

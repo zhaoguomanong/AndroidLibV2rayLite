@@ -45,13 +45,12 @@ Go 版本不写死，而是根据所选的 v2ray-core tag 自动解析：
 SDK 组件（`libv2ray` / `tun2socks` 任务）：
 
 - cmdline-tools `8512546`、`platforms;android-33`、`build-tools;33.0.0`；
-- NDK 固定安装 `ndk;22.1.7171670`（r22b）到 `$ANDROID_HOME/ndk/22.1.7171670`，
-  不再依赖无版本号的 `ndk-bundle`。
+- NDK 固定安装 `ndk;23.2.8568313`（r23c）到 `$ANDROID_HOME/ndk/23.2.8568313`。
 
 `apk` 任务只负责按 v2rayNG 1.7.19 自身要求准备基础环境并构建，其 Android
 构建配置由 v2rayNG 仓库维护。
 
-为保证 minSdk 16 不变，CI 使用仍支持 API 16 的 NDK 22（NDK r26+ 最低只支持 API 21），
+为保证 minSdk 16 不变，CI 使用仍支持 API 16 的 NDK 23（r23c），
 因此 `Makefile`、`compile-tun2socks.sh`、`tun2socks.mk` 都不需要修改。
 
 并发策略：`concurrency.group` 包含 `v2ray_version` 和 `release_tag`，

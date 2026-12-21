@@ -28,17 +28,38 @@ universal APK 同时作为 artifact 保存。
 > 未填写 `release_tag` 时使用本次选择的 v2ray-core 版本作为 Release tag，即使由 `v*` git tag 触发也是如此。
 > 自动模式只创建缺失的 Release，不修改已存在的；只有手动填写 `release_tag` 才会强制覆盖资产。
 
-`v2ray_version` 留空时，会查询 v2fly/v2ray-core 的 latest release 与最新
-pre-release，按版本号取较高者作为本次编译的 `V2RAY_VERSION`。
+`v2ray_version` 留空时，会调用一次 GitHub API 获取 v2fly/v2ray-core 的
+releases，从同一份响应中取 latest release 与最新 pre-release，按版本号取较高者
+作为本次编译的 `V2RAY_VERSION`。
 
-Go 版本不写死，而是根据所选的 v2ray-core tag 自动解析：
+Go 版本**只由所选 v2ray-core tag 的 `go.mod` 决定**（`toolchain` 优先，否则
+`go` 指令），不再受 x/mobile 影响。
 
-1. 读取该 tag 的 `go.mod`：优先用 `toolchain` 指令，没有则用 `go` 指令。
-2. 读取 `golang.org/x/mobile@latest` 的 `go.mod` 最低 Go 要求。
-3. 取两者的较大值作为实际构建 Go 版本（保证 v2ray-core 和 gomobile 都能编译）。
+`golang.org/x/mobile` 不使用 `@latest`，而是在上述 Go 版本下选**仍支持它的
+最新版本**（其 `go.mod` 的 `go` 指令 <= GO_VERSION）：
+
+1. 先查 `proxy.golang.org` 的 `@latest`；若它要求的 Go 不高于本次 Go 版本，
+   直接使用（常见情况，无额外请求）。
+2. 否则对 x/mobile 的 git 历史做一次约 1.5 MB 的 blobless clone，在改过
+   `go.mod` 的提交中二分查找：取第一个把最低 Go 要求提高到 GO_VERSION 之上的
+   提交，使用它的父提交；再通过 `proxy.golang.org` 解析成规范 pseudo-version。
+3. 该版本会写入 `go.mod`/`go.sum`，随 artifact 一起上传。
+
+构建时不再执行 `gomobile init`：它内部固定执行
+`go install golang.org/x/mobile/cmd/gobind@latest`，会绕过上面固定的版本，
+在旧 Go 下还会因解析最新 x/mobile 的 `go 1.26.0` 而报 `invalid go version`。
+`gomobile bind` 只需要 `$GOPATH/pkg/gomobile` 目录存在且 PATH 中有固定版本的
+`gobind`/`gomobile`（由 `fetchDep` 安装），Makefile 已按此处理。
+
+x/mobile 解析全程不调用 GitHub REST API：正常路径只用 `proxy.golang.org`；
+回看历史时使用 `go.googlesource.com`（失败则回退到 `github.com/golang/mobile`
+的 git 协议，仍不是 REST API）。自动模式下 GitHub API 只在查询 v2ray-core
+releases 时调用 1 次；手动指定 `v2ray_version` 时为 0 次。
 
 例如 v2ray-core `v5.57.2` 的 `go.mod` 是 `go 1.26.11` + `toolchain go1.27.4`，
-最终使用 Go `1.27.4`。
+因此 Go 版本是 `1.27.4`；当时最新的 x/mobile 要求 Go 1.26.0，满足条件，直接
+固定该最新版本。若换成较老的 v2ray-core（例如 Go 1.17），则会自动回退到
+仍然支持 Go 1.17 的最后一个 x/mobile 版本。
 
 > 以上适用于本仓库 `master` 分支（v2ray-core v5.x）。v4.x 请切换到本仓库的 `v4.x` 分支。
 
@@ -63,3 +84,8 @@ SDK 组件（`libv2ray` / `tun2socks` 任务）：
 > `V2RAY_VERSION` 必须以 `v` 开头，`GO_VERSION` 不能带 `v` 前缀；
 > `go.mod` 里的 go 版本直接使用 `GO_VERSION` 的值，不做补位或截断。
 > tun2socks 仍用 `NDK_HOME=... ./compile-tun2socks.sh` 编译。
+>
+> `make all` 会根据 `GO_VERSION` 自动选择支持的 x/mobile 版本；可用
+> `X_MOBILE_VERSION=...` 显式覆盖（版本不兼容时直接报错），或用
+> `GO_VERSION=1.27.4 make resolveXMobile` 只查看解析结果。解析需要
+> `curl`、`git` 和支持 `sort -V` 的 sort。

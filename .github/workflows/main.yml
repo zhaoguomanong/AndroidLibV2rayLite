@@ -3,9 +3,12 @@ name: Build-libv2ray-tun2socks-apk
 # 说明:
 # - 本 workflow 保留 2022 年老版本项目结构（interact.go / VPN 等），只把编译环境搬到 GitHub Runner。
 # - v2ray-core 版本：手动输入为空时，取 v2fly 最新 release 与最新 pre-release
-#   中版本号较高者。
-# - Go 版本不写死：从所选 v2ray-core tag 的 go.mod 自动解析（toolchain 优先，
-#   否则 go 指令），再与 golang.org/x/mobile@latest 要求的最低 Go 取较大值。
+#   中版本号较高者（一次 GitHub API 调用同时取两者）。
+# - Go 版本只由所选 v2ray-core tag 的 go.mod 决定（toolchain 优先，否则 go
+#   指令），不再受 x/mobile 影响。
+# - golang.org/x/mobile 不跟随 @latest：在只由 v2ray-core 确定的 Go 版本下，
+#   选仍支持该 Go 版本的最新 x/mobile。解析只用 proxy.golang.org 与
+#   go.googlesource.com 的 git 历史（GitHub API 零调用）。
 # - SDK 组件：cmdline-tools 8512546、platforms;android-33、build-tools;33.0.0；
 #   NDK 固定为 r23c（ndk;23.2.8568313，安装到 $ANDROID_HOME/ndk/23.2.8568313）。
 #   该 NDK 仍支持 minSdk 16，Makefile 无需改动，
@@ -79,10 +82,13 @@ jobs:
             version="$INPUT_VERSION"
             echo "using input v2ray-core version: $version"
           else
-            stable=$(gh api repos/v2fly/v2ray-core/releases/latest \
-              --jq '.tag_name' 2>/dev/null || true)
-            pre=$(gh api "repos/v2fly/v2ray-core/releases?per_page=100" \
-              --jq '[.[] | select(.draft == false and .prerelease == true)][0].tag_name // empty' \
+            # 只调用一次 GitHub API，从同一份响应里取最新正式版和最新 pre-release。
+            releases=$(gh api "repos/v2fly/v2ray-core/releases?per_page=100" 2>/dev/null || true)
+            stable=$(printf '%s' "$releases" | jq -r \
+              '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty' \
+              2>/dev/null || true)
+            pre=$(printf '%s' "$releases" | jq -r \
+              '[.[] | select(.draft == false and .prerelease == true)][0].tag_name // empty' \
               2>/dev/null || true)
 
             candidates=()
@@ -105,20 +111,27 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "V2RAY_VERSION=$version" >> "$GITHUB_ENV"
 
-      - name: Resolve Go version from v2ray-core
+      - name: Resolve Go version from v2ray-core go.mod
         id: gover
         run: |
           set -euo pipefail
 
           tag="$V2RAY_VERSION"
           [[ "$tag" == v* ]] || tag="v$tag"
+          major="${tag%%.*}"   # v5 / v4
 
-          # 1) v2ray-core 自己声明的 Go：toolchain 优先，其次 go 指令。
+          # Go 版本只看 v2ray-core 的 go.mod。优先走模块代理（非 GitHub API），
+          # 失败时回退到 raw.githubusercontent.com（同样是普通 HTTPS）。
+          mod=""
           if ! mod=$(curl -fsSL --retry 3 --max-time 30 \
-              "https://raw.githubusercontent.com/v2fly/v2ray-core/${tag}/go.mod"); then
-            echo "::error::failed to fetch ${tag}/go.mod"
-            exit 1
+              "https://proxy.golang.org/github.com/v2fly/v2ray-core/${major}/@v/${tag}.mod"); then
+            echo "proxy .mod unavailable, falling back to raw.githubusercontent.com"
+            mod=$(curl -fsSL --retry 3 --max-time 30 \
+              "https://raw.githubusercontent.com/v2fly/v2ray-core/${tag}/go.mod") \
+              || { echo "::error::failed to fetch ${tag}/go.mod"; exit 1; }
           fi
+
+          # toolchain 优先，其次 go 指令；不再考虑 x/mobile。
           v2ray_go=$(printf '%s\n' "$mod" \
             | awk '$1=="toolchain" && $2 ~ /^go[0-9]/ {sub(/^go/,"",$2); print $2; exit}')
           if [[ -z "$v2ray_go" ]]; then
@@ -129,29 +142,21 @@ jobs:
             exit 1
           fi
 
-          # 2) fetchDep 会安装 golang.org/x/mobile@latest，取它要求的最低 Go。
-          #    解析失败时退回当前已知的最低版本。
-          mobile_min_go="1.26.0"
-          latest=$(curl -fsSL --retry 3 --max-time 30 \
-            "https://proxy.golang.org/golang.org/x/mobile/@latest" || true)
-          mobile_ver=$(printf '%s' "$latest" \
-            | sed -n 's/.*"Version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-          if [[ -n "$mobile_ver" ]]; then
-            mobile_mod=$(curl -fsSL --retry 3 --max-time 30 \
-              "https://proxy.golang.org/golang.org/x/mobile/@v/${mobile_ver}.mod" || true)
-            parsed=$(printf '%s\n' "$mobile_mod" | awk '$1=="go"{print $2;exit}')
-            [[ -n "$parsed" ]] && mobile_min_go="$parsed"
-          fi
-
-          # 3) 取两者较大值：v2ray 声明的版本与 x/mobile 的最低要求都要满足。
-          effective_go=$(printf '%s\n%s\n' "$v2ray_go" "$mobile_min_go" \
-            | sort -V | tail -1)
-
           echo "v2ray-core ${tag} declares Go ${v2ray_go}"
-          echo "golang.org/x/mobile@latest requires Go >= ${mobile_min_go}"
-          echo "effective Go version: ${effective_go}"
-          echo "go_version=${effective_go}" >> "$GITHUB_OUTPUT"
-          echo "GO_VERSION=${effective_go}" >> "$GITHUB_ENV"
+          echo "go_version=${v2ray_go}" >> "$GITHUB_OUTPUT"
+          echo "GO_VERSION=${v2ray_go}" >> "$GITHUB_ENV"
+
+      - name: Resolve golang.org/x/mobile version
+        id: xmobile
+        env:
+          GO_VERSION: ${{ steps.gover.outputs.go_version }}
+        run: |
+          # 在 v2ray-core 决定的 Go 版本下，选仍支持它的最新 x/mobile。
+          # 正常路径只访问 proxy.golang.org；需要回看历史时使用 x/mobile 的
+          # git 历史（go.googlesource.com，约 1.5 MB blobless clone），
+          # 不调用 GitHub REST API。结果写入 GITHUB_ENV（X_MOBILE_VERSION），
+          # 后面的 make fetchDep 直接复用，不会重复查询。
+          bash resolve_x_mobile_version.sh
 
       - name: Setup Golang
         uses: actions/setup-go@v5
@@ -166,7 +171,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ steps.v2ray.outputs.version }}
+          key: ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ steps.v2ray.outputs.version }}-mobile-${{ steps.xmobile.outputs.x_mobile_version }}
           restore-keys: |
             ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-v2ray-${{ steps.v2ray.outputs.version }}-
             ${{ runner.os }}-go-${{ steps.gover.outputs.go_version }}-
@@ -191,7 +196,10 @@ jobs:
           make all
 
       - name: Verify build outputs
-        run: ls -lh libv2ray.aar libv2ray-sources.jar go.mod go.sum
+        run: |
+          ls -lh libv2ray.aar libv2ray-sources.jar go.mod go.sum
+          # 确认 go.mod 固定到了预期版本，而不是 @latest。
+          grep -n 'golang.org/x/mobile' go.mod
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

@@ -34,6 +34,28 @@ require (
 
 EOF
 
+# v2ray-core v4/v5 的 Go import path 必须与 go.mod 的主版本一致。
+# 源码默认按 v5 编写；切到 v4 时全局改为 v4，切回 v5 时再改回来。
+case "${V2_MAIN_VERSION}" in
+    v4)
+        from="v5"
+        to="v4"
+        ;;
+    v5)
+        from="v4"
+        to="v5"
+        ;;
+    *)
+        echo "ERROR: unsupported v2ray-core main version: ${V2_MAIN_VERSION}" >&2
+        exit 1
+        ;;
+esac
+
+echo "rewrite Go imports: github.com/v2fly/v2ray-core/${from} -> github.com/v2fly/v2ray-core/${to}"
+while IFS= read -r -d '' file; do
+    sed -i "s#github\.com/v2fly/v2ray-core/${from}#github.com/v2fly/v2ray-core/${to}#g" "$file"
+done < <(find . -type f -name '*.go' -not -path './.git/*' -print0)
+
 if [[ -f "go.sum" ]]; then
     rm -f go.sum
 fi

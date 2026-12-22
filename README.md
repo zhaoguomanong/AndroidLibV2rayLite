@@ -63,10 +63,14 @@ releases 时调用 1 次；手动指定 `v2ray_version` 时为 0 次。
 
 > 以上适用于本仓库 `master` 分支（v2ray-core v5.x）。v4.x 请切换到本仓库的 `v4.x` 分支。
 
-SDK 组件（`libv2ray` / `tun2socks` 任务）：
+SDK 组件：
 
-- cmdline-tools `8512546`、`platforms;android-33`、`build-tools;33.0.0`；
-- NDK 固定安装 `ndk;23.2.8568313`（r23c）到 `$ANDROID_HOME/ndk/23.2.8568313`。
+- `libv2ray` 任务：cmdline-tools `8512546`、`platforms;android-36`、
+  `platforms;android-37.0`、`build-tools;37.0.0`；
+- `tun2socks` 任务：cmdline-tools `12266719`、`platforms;android-37.0`、
+  `build-tools;37.0.0`（实际只用 NDK 编译）；
+- `libv2ray` / `tun2socks` 的 NDK 固定安装 `ndk;23.2.8568313`（r23c）到
+  `$ANDROID_HOME/ndk/23.2.8568313`。
 
 `apk` 任务只负责按 v2rayNG 1.7.19 自身要求准备基础环境并构建，其 Android
 构建配置由 v2rayNG 仓库维护。

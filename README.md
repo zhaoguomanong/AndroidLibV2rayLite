@@ -27,6 +27,11 @@ universal APK 同时作为 artifact 保存。
 >
 > 未填写 `release_tag` 时使用本次选择的 v2ray-core 版本作为 Release tag，即使由 `v*` git tag 触发也是如此。
 > 自动模式只创建缺失的 Release，不修改已存在的；只有手动填写 `release_tag` 才会强制覆盖资产。
+>
+> 新建 Release 时的标记规则：只有 `release_tag` 完全等于本次编译的 `V2RAY_VERSION`，
+> 且该版本不低于 v2fly/v2ray-core 当前最新版本（latest release 与最新 pre-release
+> 中较高者）时，才作为正式版本标记为 latest release；其他情况视为非正式版本，
+> 发布为 pre-release（不会成为 latest release）。
 
 `v2ray_version` 留空时，会调用一次 GitHub API 获取 v2fly/v2ray-core 的
 releases，从同一份响应中取 latest release 与最新 pre-release，按版本号取较高者

@@ -20,7 +20,10 @@ name: Build-libv2ray-tun2socks-apk
 #   构建 APK（gradle.properties 的 appVersionName 追加 -core-<release tag>）
 #   并上传到本仓库的同一个 Release。
 # - Release：release_tag 为空时用所选 v2ray-core 版本作为 tag，已存在则跳过；
-#   手动填写 release_tag 时强制覆盖同名资产。
+#   手动填写 release_tag 时强制覆盖同名资产。新建 Release 时，仅当 release_tag
+#   完全等于 V2RAY_VERSION 且不低于 v2ray-core 当前最新版本（latest release 与
+#   最新 pre-release 中较高者）才标记为 latest release；否则视为非正式版本，
+#   发布为 pre-release（不会成为 latest release）。
 # - 定时任务：每 8 小时运行一次（36 分，错开整点），自动检查 v2fly 最新版本。
 on:
   workflow_dispatch:
@@ -80,6 +83,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          upstream_latest=""
           if [[ -n "$INPUT_VERSION" ]]; then
             version="$INPUT_VERSION"
             echo "using input v2ray-core version: $version"
@@ -104,13 +108,15 @@ jobs:
               echo "::error::no v2ray-core release found"
               exit 1
             fi
-            version=$(printf '%s\n' "${candidates[@]}" | sort -V | tail -1)
+            upstream_latest=$(printf '%s\n' "${candidates[@]}" | sort -V | tail -1)
+            version="$upstream_latest"
             echo "latest release: ${stable:-<none>}"
             echo "latest pre-release: ${pre:-<none>}"
             echo "using v2ray-core version: $version"
           fi
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "upstream_latest=$upstream_latest" >> "$GITHUB_OUTPUT"
           echo "V2RAY_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Resolve Go version from v2ray-core go.mod
@@ -221,6 +227,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           USER_TAG: ${{ github.event.inputs.release_tag }}
+          V2RAY_VERSION: ${{ steps.v2ray.outputs.version }}
+          UPSTREAM_LATEST: ${{ steps.v2ray.outputs.upstream_latest }}
         run: |
           if [[ -n "$USER_TAG" ]]; then
             tag="$USER_TAG"
@@ -235,13 +243,74 @@ jobs:
             exit 1
           fi
 
+          resolve_upstream_latest() {
+            local releases stable pre
+            local -a candidates
+            releases=$(gh api "repos/v2fly/v2ray-core/releases?per_page=100") || return 1
+            stable=$(printf '%s' "$releases" | jq -r \
+              '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty' \
+              2>/dev/null || true)
+            pre=$(printf '%s' "$releases" | jq -r \
+              '[.[] | select(.draft == false and .prerelease == true)][0].tag_name // empty' \
+              2>/dev/null || true)
+            candidates=()
+            if [[ -n "$stable" ]]; then
+              candidates+=("$stable")
+            fi
+            if [[ -n "$pre" ]]; then
+              candidates+=("$pre")
+            fi
+            if [[ ${#candidates[@]} -eq 0 ]]; then
+              return 1
+            fi
+            printf '%s\n' "${candidates[@]}" | sort -V | tail -1
+          }
+
           existed=false
           if gh release view "$tag" >/dev/null 2>&1; then
             existed=true
             echo "release $tag already exists"
           else
             echo "release $tag does not exist, creating..."
-            if ! gh release create "$tag" --target "$GITHUB_SHA" --generate-notes; then
+
+            # 正式版本：release_tag 完全等于本次 V2RAY_VERSION，且不低于
+            # v2ray-core 仓库当前最新版本（latest release 与最新 pre-release 中较高者）。
+            # 非正式版本：发布为 pre-release（GitHub 不会把 pre-release 标成 Latest）。
+            formal=true
+            if [[ -n "$USER_TAG" && "$USER_TAG" != "$V2RAY_VERSION" ]]; then
+              formal=false
+              echo "release_tag '$USER_TAG' != v2ray-core version '$V2RAY_VERSION': unofficial release"
+            fi
+            if [[ "$formal" == "true" ]]; then
+              upstream_latest="${UPSTREAM_LATEST:-}"
+              if [[ -z "$upstream_latest" ]]; then
+                upstream_latest=$(resolve_upstream_latest) || true
+              fi
+              if [[ -z "$upstream_latest" ]]; then
+                echo "::error::failed to resolve latest v2ray-core version"
+                exit 1
+              fi
+              echo "v2ray-core latest (release/pre-release): $upstream_latest"
+              if [[ "$(printf '%s\n%s\n' "$tag" "$upstream_latest" | sort -V | tail -1)" != "$tag" ]]; then
+                formal=false
+                echo "release $tag is older than v2ray-core latest $upstream_latest: unofficial release"
+              fi
+            fi
+
+            echo "creating release $tag: formal=$formal"
+            create_ok=false
+            if [[ "$formal" == "true" ]]; then
+              if gh release create "$tag" --target "$GITHUB_SHA" --generate-notes --latest=true --prerelease=false; then
+                create_ok=true
+                echo "release $tag created (latest release)"
+              fi
+            else
+              if gh release create "$tag" --target "$GITHUB_SHA" --generate-notes --latest=false --prerelease=true; then
+                create_ok=true
+                echo "release $tag created (prerelease)"
+              fi
+            fi
+            if [[ "$create_ok" != "true" ]]; then
               # 并发场景：另一个 run 可能刚创建了同一个 Release。
               if gh release view "$tag" >/dev/null 2>&1; then
                 existed=true
@@ -250,8 +319,6 @@ jobs:
                 echo "::error::failed to create release $tag"
                 exit 1
               fi
-            else
-              echo "release $tag created"
             fi
           fi
 

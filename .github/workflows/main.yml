@@ -369,7 +369,7 @@ jobs:
       - name: Install Android NDK
         run: |
           # 固定使用 r23c（ndk;23.2.8568313），仍支持 minSdk 16；
-          # 不能用 apk 任务的 NDK 27（已不支持 API 16）。
+          # 不要升级到 r24+（最低 API 19/r26+ 最低 API 21，会破坏 API 16 编译）。
           yes | sdkmanager --install 'ndk;23.2.8568313'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/23.2.8568313" >> "$GITHUB_ENV"
           echo "NDK_HOME=$ANDROID_HOME/ndk/23.2.8568313" >> "$GITHUB_ENV"

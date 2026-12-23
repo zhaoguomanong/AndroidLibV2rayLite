@@ -36,6 +36,11 @@ on:
         description: 'Optional. Empty: use the selected v2ray-core version as the release tag; skip if that release already exists. Set: force-overwrite that release.'
         required: false
         type: string
+      PATCHES:
+        description: 'extra patch list for the app repository (not this repo): comma-separated commit ids (e.g. 1,2,3,4)'
+        required: false
+        default: ''
+        type: string
   push:
     branches:
       - master
@@ -432,9 +437,35 @@ jobs:
     needs: [libv2ray, tun2socks]
     steps:
       - name: Download app source code
+        env:
+          PATCHES: ${{ github.event.inputs.PATCHES }}
         run: |
+          set -euo pipefail
           git clone --depth 1 --branch 1.7.19 \
             https://github.com/zhaoguomanong/v2rayNG.git v2rayNG
+
+          if [[ -n "${PATCHES//[[:space:]]/}" ]]; then
+            IFS=',' read -r -a patch_list <<< "$PATCHES"
+            for raw_patch in "${patch_list[@]}"; do
+              patch="${raw_patch//[[:space:]]/}"
+              if [[ -z "$patch" ]]; then
+                echo "::error::empty entry in PATCHES: '$PATCHES'"
+                exit 1
+              fi
+              echo "fetching and cherry-picking patch: $patch"
+              if ! git -C v2rayNG fetch --depth=2 origin "$patch"; then
+                echo "::error::failed to fetch patch: $patch"
+                exit 1
+              fi
+              if ! git -C v2rayNG -c user.name="github-actions[bot]" \
+                  -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                  cherry-pick "$patch"; then
+                echo "::error::failed to cherry-pick patch: $patch"
+                exit 1
+              fi
+            done
+            git -C v2rayNG log --oneline -n "$(( ${#patch_list[@]} + 1 ))"
+          fi
 
       - name: Setup Java
         uses: actions/setup-java@v4
